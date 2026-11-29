@@ -42,16 +42,18 @@ crossings for a native orthogonal connector; Desktop's actual exported route was
 visually checked to clear the labels. The Service and cluster-control lines cross
 with a visible bridge rather than overlapping an icon or caption.
 
-The SVG was exported with `--embed-svg-fonts false` and checked for native SVG
+The SVG uses a fixed light theme and white background, including in dark-mode
+viewers. It was exported with `--embed-svg-fonts false` and checked for native SVG
 paths/text with zero embedded PNG/JPEG images. It preserves vector scaling instead
 of using rasterized label fallbacks. The SVG also embeds the editable diagram.
 
 When editing, keep the topology aligned with `infra/` and `code/Jenkinsfile`, then
-use **File > Export as > SVG** with **Embed Fonts** disabled to refresh
+use **File > Export as > SVG** with the **Light** theme, white background and
+**Embed Fonts** disabled to refresh
 `architecture.svg`. This command exports the same vector form from draw.io Desktop:
 
 ```bash
-drawio -x -f svg -e --embed-svg-fonts false -b 10 -o architecture.svg architecture.drawio
+drawio -x -f svg -e --theme light --embed-svg-fonts false -b 10 -o architecture.svg architecture.drawio
 ```
 
 On Windows the executable is `draw.io.exe`. Export a PNG separately if a raster
