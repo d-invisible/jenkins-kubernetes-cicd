@@ -1,4 +1,4 @@
-# Project 1 Spring Boot App
+# Project 3 Spring Boot Application
 
 A small Spring Boot REST service built with Java 21 and Gradle.
 
@@ -22,9 +22,8 @@ java -jar build/libs/project-1.jar
 
 ## Jenkins pipelines
 
-Project 3 uses the Kubernetes pipeline as its root `Jenkinsfile`. The application
-repository and Practice 4 still preserve their original root VM pipeline.
-Both variants are also available in this snapshot's `jenkins/` folder:
+Project 3 uses the Kubernetes pipeline as its root `Jenkinsfile`.
+Both pipeline variants are also available in this snapshot's `jenkins/` folder:
 
 | Pipeline | Jenkins Script Path | Deployment |
 | --- | --- | --- |

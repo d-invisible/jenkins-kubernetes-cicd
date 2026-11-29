@@ -1,0 +1,9 @@
+infra/.terraform/
+infra/checks-local/
+infra/*.tfstate*
+infra/*.tfplan
+infra/terraform.tfvars
+infra/crash.log
+.drawio-tmp/
+*.pem
+*.key

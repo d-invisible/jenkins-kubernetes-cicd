@@ -1,218 +1,451 @@
-# Project 3 setup
+# Project 3 setup: AWS, Jenkins, Docker Hub and Kubernetes
 
-[Back to overview](README.md)
+This guide starts from an AWS account and an administration workstation. All
+infrastructure definitions and installation scripts are included in this project.
+The example is a five-VM, single-AZ learning environment; it does not provide a
+highly available control plane or production ingress/TLS.
 
-## 1. Prepare the machines
+## 1. Workstation prerequisites and configuration
 
-Reuse the Jenkins controller and Docker-capable build agent from
-[Project 2](../project-2/SETUP.md). Its existing AWS and installation scripts can
-be reused for those two hosts; they do not provision Kubernetes nodes.
+Use Bash on Linux, macOS or WSL with Git, OpenSSH, AWS CLI v2 and Terraform 1.6+
+installed. Configure AWS credentials outside this repository using an AWS profile
+or AWS SSO. Your AWS identity needs permission to manage VPCs, routes, security
+groups, EC2 instances and key pairs, and to query AMIs and availability zones.
+Terraform provisions the account selected by your current AWS credentials.
 
-Prepare a Kubernetes control-plane VM (`kmaster-node`) and two workers
-(`worker-node1`, `worker-node2`) using the supplied reference. Follow
-[the cluster preparation guide](references/kubernetes-setup.md) to map the reference
-files to the correct machines and verify the cluster. Infrastructure commands in
-the reference are manual steps; creating this project does not execute them.
-
-The Jenkins agent needs Git, Java 21 or newer, Docker, and access to GitHub, Gradle
-repositories, and Docker Hub. Cluster nodes use containerd; they do not need Docker
-Engine to run these application containers. Workers must be able to pull the image
-from Docker Hub.
-
-Confirm from the control-plane host:
+From the repository root:
 
 ```bash
-kubectl get nodes -o wide
-kubectl get pods -A
+aws sts get-caller-identity
+terraform version
+mkdir -p "$HOME/.ssh"
+ssh-keygen -t ed25519 -f "$HOME/.ssh/project-3-admin" -C project-3-administration
+cp projects/project-3/infra/terraform.tfvars.example projects/project-3/infra/terraform.tfvars
 ```
 
-All three nodes should be `Ready`, and the Pod network and DNS must be healthy.
-Use a public Docker Hub `my-app` repository for this example. A private repository
-also needs a Kubernetes image pull secret referenced by the Pod template; Jenkins'
-Docker login does not authenticate the workers.
+Edit `infra/terraform.tfvars`: replace the example `admin_cidr` with your public
+IPv4 address followed by `/32`. Set `ssh_public_key_path` to the `.pub` file just
+created. The default AWS region is `ap-southeast-2`. If using a named profile,
+export `AWS_PROFILE=YOUR_PROFILE` before Terraform commands. Keep the private key,
+Terraform state, tfvars and AWS credentials out of Git; project ignore rules cover
+the generated infrastructure files. Preserve the state locally until cleanup.
 
-## 2. Check network access
+## 2. Provision the five AWS hosts
 
-| Connection | Required access |
+```bash
+terraform -chdir=projects/project-3/infra init
+terraform -chdir=projects/project-3/infra fmt -check
+terraform -chdir=projects/project-3/infra validate
+terraform -chdir=projects/project-3/infra plan -out=project-3.tfplan
+terraform -chdir=projects/project-3/infra apply project-3.tfplan
+terraform -chdir=projects/project-3/infra output
+```
+
+Review the plan before applying it. Apply creates billable AWS resources:
+
+| Host | Instance | Software and role |
+| --- | --- | --- |
+| `project-3-jenkins-controller` | `t3.small` | Jenkins LTS, Java 21; schedules pipelines and stores credentials |
+| `project-3-jenkins-agent` | `t3.medium` | Java 21, Gradle wrapper, Git, Docker; builds and pushes images |
+| `project-3-kmaster-node` | `t3.medium` | containerd, kubeadm, kubelet, kubectl; single control plane |
+| `project-3-worker-node1` | `t3.medium` | containerd, kubelet; application Pods |
+| `project-3-worker-node2` | `t3.medium` | containerd, kubelet; application Pods |
+
+All hosts use Canonical Ubuntu 24.04 amd64, encrypted 30-GiB gp3 root volumes and
+IMDSv2. Terraform creates a dedicated `10.30.0.0/16` VPC, a `10.30.1.0/24` public
+subnet in one available AZ, an internet gateway, a default internet route, the
+administration key pair and three security groups. Public IPs make workstation
+SSH setup possible without a bastion; internal Jenkins/cluster traffic uses
+private IPs. No NAT gateway, EKS service or load balancer is created.
+
+| Security group | Inbound rules |
 | --- | --- |
-| Administrator to Jenkins controller | TCP 8080 and administrative SSH |
-| Controller to build agent | TCP 22 for the SSH agent launcher |
-| Build agent to control plane | TCP 22 for Publish Over SSH |
-| Cluster nodes to API server | TCP 6443 |
-| Control plane to node kubelets | TCP 10250 |
-| Cluster nodes to each other | Ports required by the chosen CNI; default Flannel VXLAN uses UDP 8472 |
-| Browser or test host to workers | TCP 31028 for this application's NodePort |
+| Controller | TCP 22 and 8080 from `admin_cidr` |
+| Agent | TCP 22 from `admin_cidr` and the controller security group |
+| Cluster | TCP 22 from `admin_cidr` and the agent security group; TCP 31028 from `admin_cidr`; internal traffic from the same cluster security group |
 
-Allow internal control-plane and node traffic according to the
-[Kubernetes ports reference](https://kubernetes.io/docs/reference/networking/ports-and-protocols/)
-and your CNI's documentation. Restrict SSH and NodePort ingress to the hosts or
-source CIDRs that need them; the old reference's allow-all demo rule is unnecessary.
+The cluster's internal rule covers API 6443, etcd 2379-2380, kubelet 10250 and
+Flannel VXLAN UDP 8472 between cluster hosts. It does not allow internet clients
+onto those ports. Outbound internet access permits packages and registry pulls.
+Jenkins inbound agent port 50000 is unnecessary because the controller uses SSH.
 
-## 3. Configure the Kubernetes SSH user
-
-The reference uses `devopsadmin`. Create that user on the control-plane node if it
-does not exist. The following steps are for this learning cluster and grant the
-user Kubernetes administrator access, matching the reference.
-
-Run as an existing sudo-capable user on the control plane:
+In the same workstation Bash session, record the outputs:
 
 ```bash
-id devopsadmin || sudo useradd --create-home --shell /bin/bash devopsadmin
-sudo install -d -m 0700 -o devopsadmin -g devopsadmin /home/devopsadmin/.kube
-sudo install -m 0600 -o devopsadmin -g devopsadmin \
-  /etc/kubernetes/admin.conf /home/devopsadmin/.kube/config
-sudo install -d -m 0700 -o devopsadmin -g devopsadmin /home/devopsadmin/.ssh
+ADMIN_KEY="$HOME/.ssh/project-3-admin"
+CONTROLLER_IP=$(terraform -chdir=projects/project-3/infra output -raw controller_public_ip)
+AGENT_IP=$(terraform -chdir=projects/project-3/infra output -raw agent_public_ip)
+AGENT_PRIVATE_IP=$(terraform -chdir=projects/project-3/infra output -raw agent_private_ip)
+MASTER_IP=$(terraform -chdir=projects/project-3/infra output -raw master_public_ip)
+MASTER_PRIVATE_IP=$(terraform -chdir=projects/project-3/infra output -raw master_private_ip)
+WORKER1_IP=$(terraform -chdir=projects/project-3/infra output -raw worker1_public_ip)
+WORKER2_IP=$(terraform -chdir=projects/project-3/infra output -raw worker2_public_ip)
 ```
 
-On a trusted administration machine, generate a dedicated key pair:
+Wait for EC2 status checks and SSH to become available. Verify each host's SSH
+fingerprint through a trusted channel before accepting its key. Public IPs may
+change if an instance is stopped and started; refresh Terraform outputs and
+Jenkins connection settings when that happens.
+
+## 3. Install the Jenkins controller
+
+From the workstation:
 
 ```bash
-ssh-keygen -t ed25519 -f "$HOME/project-3-kmaster" -C project-3-jenkins
+scp -i "$ADMIN_KEY" projects/project-3/scripts/controller-setup.sh ubuntu@"$CONTROLLER_IP":~/
+ssh -i "$ADMIN_KEY" ubuntu@"$CONTROLLER_IP" 'sudo bash ~/controller-setup.sh'
 ```
 
-Append its **public** key (`project-3-kmaster.pub`) to
-`/home/devopsadmin/.ssh/authorized_keys` on the control plane. Preserve any existing
-entries, set ownership to `devopsadmin:devopsadmin`, and use mode `0600`. Keep the
-matching private key for the Jenkins credential; do not commit it. The remote
-deployment commands use `kubectl` directly, so this workflow does not require
-passwordless OS sudo for `devopsadmin`.
+The script installs Java 21 and Jenkins LTS from Jenkins' signed package
+repository, starts the service, and generates two separate SSH key pairs:
 
-Verify from the Jenkins network before configuring the job:
+| Controller file | Purpose |
+| --- | --- |
+| `/root/project-3-bootstrap-keys/controller-to-agent` | Jenkins SSH agent credential |
+| `/root/project-3-bootstrap-keys/controller-to-kmaster` | Publish Over SSH deployment credential |
+
+Their `.pub` files are printed by the script. Record the complete public key for
+each target. Keep the private keys on the controller for Jenkins configuration.
+
+Retrieve the initial Jenkins password:
 
 ```bash
-ssh -i "$HOME/project-3-kmaster" devopsadmin@CONTROL_PLANE_IP \
-  'kubectl get nodes && kubectl auth can-i patch deployments.apps -n default'
+ssh -i "$ADMIN_KEY" ubuntu@"$CONTROLLER_IP" \
+  'sudo cat /var/lib/jenkins/secrets/initialAdminPassword'
 ```
 
-The authorization check should return `yes`. For a shared or production cluster,
-replace the copied administrator kubeconfig with credentials and RBAC limited to
-the deployment namespace.
+Open `http://CONTROLLER_PUBLIC_IP:8080` from your allowed workstation, unlock
+Jenkins, install suggested plugins and create the administrator account. In
+**Manage Jenkins > Plugins**, ensure these are installed: Pipeline, Git, GitHub,
+JUnit, Credentials Binding, SSH Build Agents, and Publish Over SSH. In
+**Manage Jenkins > Nodes > Built-In Node > Configure**, set the controller's
+executors to `0` so builds run on the dedicated agent.
 
-## 4. Configure Jenkins
+## 4. Prepare and register the build agent
 
-Install the **Pipeline**, **Git**, **GitHub**, **JUnit**, **Credentials Binding**,
-**SSH Build Agents**, and **Publish Over SSH** plugins as needed.
+Copy `controller-to-agent.pub`'s complete value into the variable below. This
+variable is a public key, not a private key or a Docker token.
 
-Keep the build agent online with label `jenkins-agent-node-label`. Ensure its
-Jenkins user can run `java -version` and `docker info`. A newly added Docker group
-membership may require reconnecting the agent.
+```bash
+scp -i "$ADMIN_KEY" projects/project-3/scripts/agent-setup.sh ubuntu@"$AGENT_IP":~/
+ssh -i "$ADMIN_KEY" ubuntu@"$AGENT_IP"
+sudo AGENT_SSH_PUBLIC_KEY='ssh-ed25519 AAAA... project-3-jenkins-to-agent' bash ~/agent-setup.sh
+exit
+```
 
-Create the Docker Hub credential:
+The script installs Java 21, Git and Docker, creates `jenkins-agent`, appends the
+public key to its authorized keys, and prepares its workspace and Gradle cache.
+Docker group membership gives this account root-equivalent host access; use this
+agent for trusted jobs. Verify using a fresh session:
+
+```bash
+ssh -i "$ADMIN_KEY" ubuntu@"$AGENT_IP" \
+  'sudo -iu jenkins-agent java -version && sudo -iu jenkins-agent git --version && sudo -iu jenkins-agent docker info'
+```
+
+Display the agent private key on the controller for entering into Jenkins:
+
+```bash
+ssh -i "$ADMIN_KEY" ubuntu@"$CONTROLLER_IP" \
+  'sudo cat /root/project-3-bootstrap-keys/controller-to-agent'
+```
+
+In **Manage Jenkins > Credentials**, create an **SSH Username with private key**
+credential with ID `project-3-agent-ssh`, username `jenkins-agent`, and that private
+key. Add a **Permanent Agent** in **Manage Jenkins > Nodes**:
+
+| Field | Value |
+| --- | --- |
+| Name | `project-3-agent` |
+| Remote root directory | `/home/jenkins-agent/agent` |
+| Executors | `1` |
+| Labels | `jenkins-agent-node-label` |
+| Usage | Only build jobs with matching label expressions |
+| Launch method | Launch agents via SSH |
+| Host | Agent **private** IP from Terraform |
+| Credentials | `project-3-agent-ssh` |
+| JavaPath, if required | `/usr/lib/jvm/java-21-openjdk-amd64/bin/java` |
+
+Use host key verification. Compare the fingerprint printed by the setup script
+with the host key seen from the controller and configure the matching known key
+in Jenkins. Save and wait for the agent to become **Online**.
+
+## 5. Install containerd and Kubernetes on the three cluster hosts
+
+The scripts target fresh Ubuntu 24.04 nodes, Kubernetes `v1.37`, and the
+release-pinned Flannel `v0.28.11`. Use containerd **2.3.x or 2.4.x** from Docker's
+signed apt repository, following the runtime's Kubernetes 1.37 support matrix;
+do not use Ubuntu's older containerd 1.x package for this baseline. Check support
+before future runs. Version controls are `K8S_MINOR`, `K8S_PACKAGE_VERSION`,
+`CONTAINERD_PACKAGE_VERSION` and `FLANNEL_VERSION`. Install exactly the same
+Kubernetes and containerd package versions on all three hosts.
+
+Copy the common node script from your workstation:
+
+```bash
+for NODE_IP in "$MASTER_IP" "$WORKER1_IP" "$WORKER2_IP"; do
+  scp -i "$ADMIN_KEY" projects/project-3/scripts/cluster-node-setup.sh ubuntu@"$NODE_IP":~/
+done
+```
+
+First prepare the control plane and list available package versions:
+
+```bash
+ssh -i "$ADMIN_KEY" ubuntu@"$MASTER_IP" \
+  'sudo NODE_NAME=kmaster-node K8S_MINOR=v1.37 bash ~/cluster-node-setup.sh --prepare'
+```
+
+This preparation pass configures Linux networking and both signed apt repositories.
+It intentionally does not install the runtime or Kubernetes packages yet. From
+its `apt-cache madison` outputs, choose exact Kubernetes and containerd 2.3.x or
+2.4.x versions from the middle column and set them locally:
+
+```bash
+K8S_PACKAGE_VERSION='EXACT_VERSION_FROM_APT_OUTPUT'
+CONTAINERD_PACKAGE_VERSION='EXACT_2.3_OR_2.4_VERSION_FROM_APT_OUTPUT'
+ssh -i "$ADMIN_KEY" ubuntu@"$MASTER_IP" \
+  "sudo NODE_NAME=kmaster-node K8S_MINOR=v1.37 K8S_PACKAGE_VERSION='$K8S_PACKAGE_VERSION' CONTAINERD_PACKAGE_VERSION='$CONTAINERD_PACKAGE_VERSION' bash ~/cluster-node-setup.sh"
+ssh -i "$ADMIN_KEY" ubuntu@"$WORKER1_IP" \
+  "sudo NODE_NAME=worker-node1 K8S_MINOR=v1.37 K8S_PACKAGE_VERSION='$K8S_PACKAGE_VERSION' CONTAINERD_PACKAGE_VERSION='$CONTAINERD_PACKAGE_VERSION' bash ~/cluster-node-setup.sh"
+ssh -i "$ADMIN_KEY" ubuntu@"$WORKER2_IP" \
+  "sudo NODE_NAME=worker-node2 K8S_MINOR=v1.37 K8S_PACKAGE_VERSION='$K8S_PACKAGE_VERSION' CONTAINERD_PACKAGE_VERSION='$CONTAINERD_PACKAGE_VERSION' bash ~/cluster-node-setup.sh"
+```
+
+Each host gets its own hostname, swap is disabled, kernel modules and forwarding
+are configured, containerd uses systemd cgroups, and kubelet/kubeadm/kubectl are
+installed at the exact selected version and held. kubelet may restart or report
+unhealthy before `kubeadm init` or `join`; that is expected at this stage. These
+scripts are fresh-node installers, not cluster upgrade scripts.
+
+## 6. Initialize the control plane and join both workers
+
+From the workstation:
+
+```bash
+scp -i "$ADMIN_KEY" projects/project-3/scripts/control-plane-setup.sh ubuntu@"$MASTER_IP":~/
+ssh -i "$ADMIN_KEY" ubuntu@"$MASTER_IP" \
+  "sudo CONTROL_PLANE_IP='$MASTER_PRIVATE_IP' FLANNEL_VERSION=v0.28.11 bash ~/control-plane-setup.sh"
+```
+
+The script initializes the API server on the private IP, uses Pod CIDR
+`10.244.0.0/16`, installs pinned Flannel, and prints a fresh join command. This Pod
+CIDR is separate from the VPC CIDR. Copy the generated join command and execute
+it with `sudo` on **each worker**, for example:
+
+```bash
+ssh -i "$ADMIN_KEY" ubuntu@"$WORKER1_IP"
+sudo kubeadm join YOUR_MASTER_PRIVATE_IP:6443 --token YOUR_FRESH_TOKEN \
+  --discovery-token-ca-cert-hash sha256:YOUR_CLUSTER_HASH
+exit
+ssh -i "$ADMIN_KEY" ubuntu@"$WORKER2_IP"
+sudo kubeadm join YOUR_MASTER_PRIVATE_IP:6443 --token YOUR_FRESH_TOKEN \
+  --discovery-token-ca-cert-hash sha256:YOUR_CLUSTER_HASH
+exit
+```
+
+Replace the example command with the exact output from your own control plane.
+If needed, generate a new one:
+
+```bash
+ssh -i "$ADMIN_KEY" ubuntu@"$MASTER_IP" 'sudo kubeadm token create --print-join-command'
+```
+
+Check the cluster on the control plane:
+
+```bash
+ssh -i "$ADMIN_KEY" ubuntu@"$MASTER_IP" \
+  'sudo kubectl --kubeconfig=/etc/kubernetes/admin.conf get nodes -o wide'
+ssh -i "$ADMIN_KEY" ubuntu@"$MASTER_IP" \
+  'sudo kubectl --kubeconfig=/etc/kubernetes/admin.conf get pods -A'
+```
+
+Wait for three `Ready` nodes, healthy Flannel Pods and healthy CoreDNS. A worker
+with role `<none>` is still a valid member; role labels are optional. The control
+plane remains tainted for regular workloads, so application Pods run on workers.
+
+## 7. Configure the Kubernetes deployment SSH user
+
+Copy `controller-to-kmaster.pub`'s complete public key from the Jenkins controller.
+Then run:
+
+```bash
+scp -i "$ADMIN_KEY" projects/project-3/scripts/deploy-user-setup.sh ubuntu@"$MASTER_IP":~/
+ssh -i "$ADMIN_KEY" ubuntu@"$MASTER_IP"
+sudo DEPLOY_SSH_PUBLIC_KEY='ssh-ed25519 AAAA... project-3-jenkins-to-kmaster' bash ~/deploy-user-setup.sh
+exit
+```
+
+This creates `devopsadmin`, installs the public key without replacing existing
+keys, and configures that user's kubectl access. For this dedicated learning
+cluster it copies the kubeadm administrator kubeconfig. It does not grant OS
+passwordless sudo. For a shared cluster, use namespace-scoped RBAC and deployment
+credentials instead of this administrator kubeconfig.
+
+## 8. Configure Docker Hub and Publish Over SSH
+
+Create a **public** Docker Hub repository named `my-app` under your Docker Hub
+username, and an access token with push permission. In Jenkins credentials, add:
 
 | Field | Value |
 | --- | --- |
 | Kind | Username with password |
 | ID | `dockerhub-creds` |
 | Username | Docker Hub username |
-| Password | Docker Hub access token with push permission |
+| Password | Docker Hub access token |
 
-In **Manage Jenkins > System > Publish over SSH**, configure the key and server:
+Workers pull the public image independently. If you use a private repository,
+create and reference an `imagePullSecret` in the application Pod template;
+Jenkins' Docker login does not authenticate cluster workers.
 
-| Setting | Value |
+Display the deployment private key on the controller:
+
+```bash
+ssh -i "$ADMIN_KEY" ubuntu@"$CONTROLLER_IP" \
+  'sudo cat /root/project-3-bootstrap-keys/controller-to-kmaster'
+```
+
+In **Manage Jenkins > System > Publish over SSH**, set that private key and add:
+
+| Field | Value |
 | --- | --- |
 | Name | `kmaster-node-server` |
-| Hostname | Reachable control-plane IP or DNS name |
+| Hostname | Control-plane **private** IP from Terraform |
 | Username | `devopsadmin` |
 | Remote directory | `/home/devopsadmin` |
-| Private key | Dedicated `project-3-kmaster` private key |
 
-Use **Test Configuration**. Verify the host's SSH fingerprint against the actual
-control-plane machine. File transfer and remote command execution must both work.
-The pipeline uploads `kubedeploy.rendered.yml` into this user's home directory and
-uses it from the SSH session's home working directory.
+Save and use **Test Configuration**. Transfers and deployment commands run from
+the build agent by default, so the agent must reach the private control-plane IP
+on TCP 22. Verify the host key against the fingerprint printed by the user setup.
+The uploaded manifest and SSH command use the same home directory.
 
-## 5. Create the pipeline job
+## 9. Create and run the Jenkins pipeline
 
 Create a **Pipeline** job with **Pipeline script from SCM**:
 
-| Setting | Value |
+| Field | Value |
 | --- | --- |
 | SCM | Git |
 | Repository URL | `https://github.com/d-invisible/jenkins.git` |
 | Branch | `*/main` |
 | Script Path | `projects/project-3/code/Jenkinsfile` |
 
-The pipeline explicitly checks out `https://github.com/d-invisible/java-springboot-gradle-app`
-from `main` onto the agent. That application repository supplies the app, Dockerfile,
-and `kubedeploy.yml` template. Changes only to Project 3's local app copy do not
-change the code built by Jenkins; update the application repository for app releases.
+The job definition comes from this repository. Its explicit checkout builds
+`https://github.com/d-invisible/java-springboot-gradle-app` on `main`, including
+that app repository's Dockerfile and `kubedeploy.yml` template. The local `code/`
+folder is a complete app snapshot; modifying that snapshot alone does not change
+the external app repository built by the job. Publish application releases to the
+app repository, or deliberately change the checkout URL to your own app repository.
 
-Alternatively, when loading the pipeline from the application repository directly,
-use Script Path `jenkins/Jenkinsfile.kubernetes`. Keep the original root Jenkinsfile
-for existing VM jobs.
+Select **Build Now**. Six stages should run: SCM checkout, Build, Docker image,
+Docker push to DockerHub, Prepare deployment, Deploy to Kubernetes. The controller
+stores configuration and credentials; Java, Gradle and Docker run on the agent.
 
-Select **Build Now** for the first run. Automatic GitHub-triggered builds also
-require GitHub webhooks and Jenkins reachability to be configured.
+The provided security groups allow Jenkins UI access from your administrator IP
+only. Manual builds work with these rules. The Jenkinsfile also supports the
+GitHub push trigger, but a webhook will not reach this restricted endpoint without
+an additional deliberately configured ingress path. Automatic webhook ingress is
+outside this five-host baseline.
 
-## 6. Understand the deployed version
+## 10. Check the release and application
 
-Jenkins automatically records `git rev-parse HEAD` after app checkout. It builds
-one image and pushes `DOCKER_USER/my-app:FULL_COMMIT_SHA` and `:latest`. The
-`IMAGE_REFERENCE` placeholder in `kubedeploy.yml` is replaced with the SHA reference
-in a generated, archived `kubedeploy.rendered.yml`. Do not apply the template itself.
+Jenkins builds and tests the application, archives `project-1.jar`, and publishes
+one image under the full application Git SHA plus `latest`. It renders and
+archives `kubedeploy.rendered.yml` with the SHA reference. Kubernetes applies that
+rendered file, requests three replicas, and exposes them through NodePort 31028.
+Do not apply the unrendered `IMAGE_REFERENCE` template.
 
-The Deployment `dini-64-deploy` requests three replicas of container
-`dini-64-container`. The Service `dini-64-np-service` exposes application port 8080
-through NodePort 31028 in the `default` namespace.
-
-The remote command applies the generated manifest and waits up to 180 seconds for
-the rollout. SSH has a 240-second command timeout. A failed apply or rollout fails
-the build; there is no automatic rollback. A rerun of the same commit uses the same
-image reference and does not itself trigger another rollout.
-
-## 7. Verify and add the screenshot
-
-Run on the control-plane host as `devopsadmin`:
+SSH to the control plane as the administrator and switch kubectl to `devopsadmin`:
 
 ```bash
+ssh -i "$ADMIN_KEY" ubuntu@"$MASTER_IP"
+sudo -iu devopsadmin
 kubectl rollout status deployment/dini-64-deploy --timeout=180s
-kubectl get deployment dini-64-deploy
 kubectl get pods -l app=dini-64-app -o wide
 kubectl get service dini-64-np-service
-kubectl get deployment dini-64-deploy \
-  -o jsonpath='{.spec.template.spec.containers[0].image}'
+kubectl get deployment dini-64-deploy -o jsonpath='{.spec.template.spec.containers[0].image}'
 echo
+exit
+exit
 ```
 
-Check that the deployed SHA matches the Jenkins build's archived manifest. From a
-host allowed to reach a worker's NodePort:
+The image SHA must match the Jenkins build's archived manifest. From the allowed
+workstation:
 
 ```bash
-curl http://WORKER_IP:31028/actuator/health
-curl 'http://WORKER_IP:31028/api/hello?name=Asha'
+curl "http://$WORKER1_IP:31028/actuator/health"
+curl "http://$WORKER1_IP:31028/api/hello?name=Asha"
+curl "http://$WORKER2_IP:31028/actuator/health"
 ```
 
-After the live run succeeds, add `screenshots/jenkins-stages.png` and embed it in
-the overview as described in [screenshots/README.md](screenshots/README.md).
+Pods are not guaranteed to be evenly distributed across workers. There are no
+application readiness probes in this baseline manifest; rollout completion checks
+Kubernetes availability, and the HTTP health check verifies the application.
+A changed SHA triggers a rollout. Reapplying the same SHA does not itself trigger
+another rollout. Keep published SHA tags immutable.
 
-## 8. Troubleshoot or roll back
+## 11. Troubleshooting, rollback and screenshot
 
-| Symptom | Check |
+| Symptom | Checks |
 | --- | --- |
-| Job remains queued | Agent online state and exact label |
-| Docker permission denied | Agent user's Docker access and current group membership |
-| Docker push denied | `dockerhub-creds`, token permission, and repository ownership |
-| SSH transfer or file-not-found error | Server name, key, username, and home remote directory |
-| kubectl connection or permission error | SSH user's kubeconfig, API reachability, and RBAC |
-| ImagePullBackOff | Exact SHA exists, worker registry access, and private repository pull secret |
-| Rollout timeout | Pod events, application logs, node capacity, and CNI health |
-| NodePort unreachable | Worker address, TCP 31028 ingress, Service selector, and ready endpoints |
+| AWS plan fails | AWS account/profile, EC2 quota, region and IAM permissions |
+| Workstation cannot SSH | Current public IP matches `admin_cidr`; key and host status |
+| Build remains queued | Exact agent label, online state and executor availability |
+| Docker denied | Agent Docker group and fresh login session |
+| Cluster node NotReady | `journalctl -u kubelet`, containerd, Flannel and internal SG traffic |
+| SSH deploy fails | Key, `devopsadmin`, private host IP, remote directory and agent network path |
+| ImagePullBackOff | SHA tag exists, public repository access, or configured imagePullSecret |
+| Rollout times out | Pod events, app logs, node memory and Pod networking |
+| NodePort unreachable | Worker public IP, port 31028 ingress, ready Pods and Service selector |
 
-Useful commands:
+On the control plane as `devopsadmin`:
 
 ```bash
 kubectl describe deployment dini-64-deploy
 kubectl describe pods -l app=dini-64-app
 kubectl logs -l app=dini-64-app --tail=100 --all-containers=true
 kubectl get events --sort-by=.metadata.creationTimestamp
+kubectl rollout history deployment/dini-64-deploy
 ```
 
-To revert to an available previous Deployment revision:
+The pipeline fails on apply errors or a rollout exceeding 180 seconds; its SSH
+command timeout is 240 seconds. It does not roll back automatically. To revert to
+an available previous Deployment revision:
 
 ```bash
-kubectl rollout history deployment/dini-64-deploy
 kubectl rollout undo deployment/dini-64-deploy
 kubectl rollout status deployment/dini-64-deploy --timeout=180s
 ```
 
-Keep previous SHA-tagged images in Docker Hub so workers can pull a rollback image.
+Keep old SHA-tagged images available for rollback. Add the future Jenkins
+screenshot at `screenshots/jenkins-stages.png`; the screenshot folder includes the
+Markdown snippet for embedding it in the overview.
+
+## 12. Remove the AWS resources
+
+After collecting the screenshot and finishing the exercise, run from the same
+workstation with the same state, AWS identity and tfvars:
+
+```bash
+terraform -chdir=projects/project-3/infra plan -destroy
+terraform -chdir=projects/project-3/infra destroy
+```
+
+Review Terraform's proposed deletions and confirm only when ready. This removes
+the five instances, their root volumes, the dedicated network and AWS key-pair
+registration. Docker Hub images and local SSH key files remain and can be managed
+separately. Keep Terraform state until the destroy completes. AWS charges continue
+while resources remain allocated.
+
+## Sources and editable architecture
+
+The implementation uses the official [Jenkins Linux installation guide](https://www.jenkins.io/doc/book/installing/linux/),
+[Kubernetes kubeadm installation guide](https://kubernetes.io/docs/setup/production-environment/tools/kubeadm/install-kubeadm/),
+[kubeadm cluster guide](https://kubernetes.io/docs/setup/production-environment/tools/kubeadm/create-cluster-kubeadm/),
+[container runtime guide](https://kubernetes.io/docs/setup/production-environment/container-runtimes/),
+and [Flannel instructions](https://github.com/flannel-io/flannel#deploying-flannel-manually).
+Runtime selection follows the [containerd compatibility matrix](https://github.com/containerd/containerd/blob/main/RELEASES.md#kubernetes-support).
+The earlier local Kubernetes notes supplied the intended three-node layout;
+all commands needed for this project are now here and in its included scripts.
+
+Edit `architecture.drawio` in draw.io. The exported PNG in the overview is a
+preview; all nodes, labels, boundaries and connectors remain editable in the source.

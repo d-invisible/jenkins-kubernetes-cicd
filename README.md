@@ -1,63 +1,72 @@
-# Project 3: Spring Boot CI/CD to Kubernetes
+# Project 3: Jenkins CI/CD to Kubernetes on AWS
 
-Jenkins builds and tests the Spring Boot Gradle application on a dedicated agent,
-pushes its Docker image to Docker Hub, and deploys the checked-out Git commit's
-image tag to Kubernetes through Publish Over SSH. The cluster has one control-plane
-node and two workers, following the Kubernetes reference notes.
+A self-contained Spring Boot delivery project: provision five Ubuntu EC2 hosts,
+install Jenkins and its build agent, create a kubeadm cluster with two workers,
+then build, publish and roll out a Git-SHA-tagged Docker image.
 
-```mermaid
-flowchart LR
-    Git[GitHub: Spring Boot app] --> Controller[Jenkins controller]
-    Controller --> Agent[Jenkins agent: Java 21, Gradle, Docker]
-    Agent -->|Push SHA and latest tags| Hub[Docker Hub: my-app]
-    Agent -->|SSH: manifest with SHA image| Master[Kubernetes control plane]
-    Master --> Worker1[Worker 1: containerd and Pods]
-    Master --> Worker2[Worker 2: containerd and Pods]
-    Hub -->|Pull deployed SHA image| Worker1
-    Hub -->|Pull deployed SHA image| Worker2
-    User[Browser or curl] -->|NodePort 31028| Service[Service: dini-64-np-service]
-    Service --> Worker1
-    Service --> Worker2
-```
+![Project 3 architecture](architecture.png)
 
-The controller schedules the build; the agent builds the image. Kubernetes workers
-run the application. Three replicas are requested; their placement across workers
-is decided by the scheduler and is not guaranteed to be even.
+[Edit the architecture in draw.io](architecture.drawio). The diagram uses official
+AWS and Kubernetes icons and shows this project's actual single-AZ learning setup.
 
-## Pipeline at a glance
+## What this project creates
+
+| Layer | Included implementation |
+| --- | --- |
+| AWS | Dedicated VPC, public subnet, internet gateway, routes, three security groups, SSH key-pair registration and five EC2 hosts |
+| Jenkins controller | Java 21, Jenkins LTS, agent and deployment SSH keys, UI/plugin setup |
+| Jenkins agent | Java 21, Git, Docker, isolated build workspace and Jenkins SSH agent configuration |
+| Kubernetes | containerd, exact-version Kubernetes packages, one control plane, Flannel, two workers and deployment SSH user |
+| CI/CD | Gradle build/test, JAR archive, Docker Hub SHA and latest tags, rendered manifest and rollout status |
+| Operations | HTTP checks, troubleshooting, rollback and Terraform cleanup |
+
+Everything needed to set up the environment is contained here. Start with
+[SETUP.md](SETUP.md), which provides the full sequence from workstation preparation
+to resource removal. Terraform is supplied as configuration only; no AWS resources
+are created by adding these files to the repository.
+
+## Pipeline
 
 | Stage | Result |
 | --- | --- |
-| SCM checkout | Checks out `d-invisible/java-springboot-gradle-app` from `main`; records its full Git SHA |
-| Build | Runs `./gradlew clean build`, publishes test results, and archives `project-1.jar` |
-| Docker image | Builds the image tagged with the application commit SHA |
-| Docker push to DockerHub | Pushes `DOCKER_USER/my-app:SHA` and a convenience `latest` tag |
-| Prepare deployment | Renders and archives the manifest using the SHA image reference |
-| Deploy to Kubernetes | Transfers the manifest, applies it, and waits for rollout completion |
+| SCM checkout | Fetch application source from GitHub and capture its full commit SHA |
+| Build | Gradle build/test and JAR archive |
+| Docker image | Build the Java 21 runtime image |
+| Docker push to DockerHub | Publish the same image as `my-app:SHA` and `my-app:latest` |
+| Prepare deployment | Replace the manifest placeholder with the exact SHA image |
+| Deploy to Kubernetes | SSH transfer, kubectl apply and bounded rollout check |
 
-Kubernetes deploys the SHA tag. Pushing `latest` alone does not change the running
-Deployment. Rebuilding the same commit uses the same tag; use a new source commit
-for a new application release and avoid overwriting published SHA tags.
+Jenkins reads its definition from `projects/project-3/code/Jenkinsfile`, then
+builds `d-invisible/java-springboot-gradle-app` on `main`. The complete app snapshot
+under `code/` is also included for inspection and local builds. Kubernetes deploys
+the SHA tag; no manual tag entry is needed. The original VM pipeline remains
+available under `code/jenkins/Jenkinsfile.vm` alongside the Kubernetes variant.
 
 ## Files
 
 | Path | Purpose |
 | --- | --- |
-| [SETUP.md](SETUP.md) | Jenkins settings, SSH access, cluster checks, deployment, and troubleshooting |
-| [code/Jenkinsfile](code/Jenkinsfile) | Project 3 Kubernetes pipeline |
-| [code/jenkins/](code/jenkins/) | Preserved VM and Kubernetes pipeline variants |
-| [code/kubedeploy.yml](code/kubedeploy.yml) | Deployment and NodePort Service template |
-| [code/Dockerfile](code/Dockerfile) | Java 21 runtime image for the Gradle JAR |
-| [references/kubernetes-setup.md](references/kubernetes-setup.md) | Cluster preparation and mapping to the supplied local reference |
-| [screenshots/README.md](screenshots/README.md) | Place for the Jenkins screenshot to be added later |
+| [SETUP.md](SETUP.md) | Complete setup and operation guide |
+| [infra/](infra/) | Terraform definitions and example input values |
+| [scripts/](scripts/) | Controller, agent, cluster node, control plane and deployment user installers |
+| [code/Jenkinsfile](code/Jenkinsfile) | Kubernetes delivery pipeline |
+| [code/kubedeploy.yml](code/kubedeploy.yml) | Three-replica Deployment and NodePort 31028 Service template |
+| [architecture.drawio](architecture.drawio) | Editable architecture source |
+| [architecture.png](architecture.png) | Exported architecture preview |
+| [architecture.md](architecture.md) | Diagram editing, icon sources and review notes |
+| [references/kubernetes-setup.md](references/kubernetes-setup.md) | Version policy, original reference provenance and official sources |
+| [screenshots/README.md](screenshots/README.md) | Instructions for adding the future Jenkins screenshot |
 
-## Application and evidence
+## Application and validation
 
-The app exposes `/`, `/api/hello?name=Asha`, and `/actuator/health`. The local app
-snapshot comes from commit `5c7433c`; Jenkins checks out the app repository's current
-`main` at build time. The existing JAR name remains `project-1.jar`.
+Endpoints: `/`, `/api/hello?name=Asha`, `/actuator/health`. The packaged JAR is
+`project-1.jar`; that is the application artifact name. The initial snapshot is
+application commit `5c7433c`; live Jenkins runs fetch the current application main.
 
-The Jenkins screenshot is pending. Add it as `screenshots/jenkins-stages.png` after
-the live pipeline completes. This project does not claim a completed live deployment.
+Local app tests and JAR packaging were verified. AWS provisioning and a live
+Jenkins/Kubernetes run have not been executed as part of creating these files.
+Add your Jenkins screenshot as `screenshots/jenkins-stages.png` after the live run.
 
-Start with [SETUP.md](SETUP.md).
+This baseline uses one availability zone, a single control plane, public host IPs
+with restricted inbound access, and an administrator kubeconfig for a dedicated
+learning cluster. It is not a production HA or public web-ingress design.
