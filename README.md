@@ -10,6 +10,21 @@ then build, publish and roll out a Git-SHA-tagged Docker image.
 AWS and Kubernetes icons. Jenkins runs in `ap-southeast-2b`; Kubernetes runs in
 `ap-southeast-2a`, matching the supplied EC2 screenshot. The SVG stays sharp when zoomed.
 
+## Successful Jenkins run
+
+![Project 3 Jenkins stages](screenshots/jenkins-stages.png)
+
+Job `docker-gradle-kube-2`, build `#1`, shows all six stages green, including
+Deploy to Kubernetes. Prepare deployment records the SHA-tagged image
+`dini64/my-app:5c7433c…`.
+
+## Application response
+
+![Spring Boot application response through Kubernetes NodePort](screenshots/application-response.png)
+
+The supplied browser screenshot shows `/api/hello` through NodePort `31028`
+returning the greeting ending in `Rolling update SUCCESSFUL`.
+
 ## What this project creates
 
 | Layer | Included implementation |
@@ -73,9 +88,11 @@ available under `code/jenkins/Jenkinsfile.vm` alongside the Kubernetes variant.
 | [architecture.svg](architecture.svg) | Scalable vector architecture used by this overview |
 | [architecture.png](architecture.png) | Raster fallback export |
 | [screenshots/aws-instances.png](screenshots/aws-instances.png) | Supplied EC2 instance inventory |
+| [screenshots/jenkins-stages.png](screenshots/jenkins-stages.png) | Successful Jenkins stages screenshot |
+| [screenshots/application-response.png](screenshots/application-response.png) | Browser response from the deployed application |
 | [architecture.md](architecture.md) | Diagram editing, icon sources and review notes |
 | [references/kubernetes-setup.md](references/kubernetes-setup.md) | Version policy, original reference provenance and official sources |
-| [screenshots/README.md](screenshots/README.md) | Instructions for adding the future Jenkins screenshot |
+| [screenshots/README.md](screenshots/README.md) | Screenshot descriptions and refresh instructions |
 
 ## Application and validation
 
@@ -87,12 +104,8 @@ Local app tests and JAR packaging were verified. Terraform validation and mocked
 plan checks cover the documented instance sizes and AZs; creating these files
 did not provision or change AWS resources.
 
-![Project 3 Jenkins stages](screenshots/jenkins-stages.png)
-
-The supplied Jenkins screenshot shows job `docker-gradle-kube-2`, build `#1`,
-with all six stages green, including Deploy to Kubernetes. Its Prepare deployment
-stage logs the SHA-tagged image `dini64/my-app:5c7433c…`. This is evidence from the
-provided run; the cluster and HTTP endpoint were not independently queried here.
+The Jenkins and application screenshots above document the supplied run. The
+cluster and HTTP endpoint were not independently queried here.
 
 This baseline separates Jenkins and Kubernetes across two AZs, with the single
 control plane and both workers together in `ap-southeast-2a`. It uses public host IPs

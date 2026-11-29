@@ -20,3 +20,10 @@ The Project 3 overview embeds the screenshot with:
 ```markdown
 ![Project 3 Jenkins stages](screenshots/jenkins-stages.png)
 ```
+
+## Application screenshot
+
+`application-response.png` is the supplied browser screenshot of `/api/hello`
+through NodePort `31028`. Its JSON message ends in `Rolling update SUCCESSFUL`.
+The overview displays it immediately after the Jenkins stages screenshot, beneath
+the architecture diagram.
