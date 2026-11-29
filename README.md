@@ -69,7 +69,8 @@ security groups are template choices, not facts established by the screenshot.
 | Prepare deployment | Replace the manifest placeholder with the exact SHA image |
 | Deploy to Kubernetes | SSH transfer, kubectl apply and bounded rollout check |
 
-Jenkins reads its definition from `projects/project-3/code/Jenkinsfile`, then
+In the standalone repository, Jenkins reads its definition from `code/Jenkinsfile`
+(or `projects/project-3/code/Jenkinsfile` when using the parent Jenkins repository), then
 builds `d-invisible/java-springboot-gradle-app` on `main`. The complete app snapshot
 under `code/` is also included for inspection and local builds. Kubernetes deploys
 the SHA tag; no manual tag entry is needed. The original VM pipeline remains
@@ -111,3 +112,29 @@ This baseline separates Jenkins and Kubernetes across two AZs, with the single
 control plane and both workers together in `ap-southeast-2a`. It uses public host IPs
 with restricted inbound access, and an administrator kubeconfig for a dedicated
 learning cluster. It is not a production HA or public web-ingress design.
+
+## Repository and subtree sync
+
+Standalone repository: [java-springboot-gradle-jenkins-proj-3](https://github.com/d-invisible/java-springboot-gradle-jenkins-proj-3).
+The same project lives at `projects/project-3` in the parent
+[jenkins repository](https://github.com/d-invisible/jenkins).
+
+From the parent repository root, pull standalone updates with:
+
+```bash
+git subtree pull --prefix=projects/project-3 java-springboot-gradle-jenkins-proj-3 main
+```
+
+After committing project changes in the parent, publish the subtree with:
+
+```bash
+git subtree push --prefix=projects/project-3 java-springboot-gradle-jenkins-proj-3 main
+git push origin main
+```
+
+The named subtree remote is configured in the parent checkout used to create the
+repository. In a fresh parent clone, add it once before these commands:
+
+```bash
+git remote add java-springboot-gradle-jenkins-proj-3 https://github.com/d-invisible/java-springboot-gradle-jenkins-proj-3.git
+```

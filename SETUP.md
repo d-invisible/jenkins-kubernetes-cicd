@@ -20,14 +20,14 @@ or AWS SSO. Your AWS identity needs permission to manage VPCs, routes, security
 groups, EC2 instances and key pairs, and to query AMIs and availability zones.
 Terraform provisions the account selected by your current AWS credentials.
 
-From the repository root:
+Run the following commands from the Project 3 directory: the standalone repository root, or `projects/project-3` inside the parent Jenkins checkout.
 
 ```bash
 aws sts get-caller-identity
 terraform version
 mkdir -p "$HOME/.ssh"
 ssh-keygen -t ed25519 -f "$HOME/.ssh/project-3-admin" -C project-3-administration
-cp projects/project-3/infra/terraform.tfvars.example projects/project-3/infra/terraform.tfvars
+cp infra/terraform.tfvars.example infra/terraform.tfvars
 ```
 
 Edit `infra/terraform.tfvars`: replace the example `admin_cidr` with your public
@@ -42,12 +42,12 @@ the generated infrastructure files. Preserve the state locally until cleanup.
 ## 2. Provision the five AWS hosts
 
 ```bash
-terraform -chdir=projects/project-3/infra init
-terraform -chdir=projects/project-3/infra fmt -check
-terraform -chdir=projects/project-3/infra validate
-terraform -chdir=projects/project-3/infra plan -out=project-3.tfplan
-terraform -chdir=projects/project-3/infra apply project-3.tfplan
-terraform -chdir=projects/project-3/infra output
+terraform -chdir=infra init
+terraform -chdir=infra fmt -check
+terraform -chdir=infra validate
+terraform -chdir=infra plan -out=project-3.tfplan
+terraform -chdir=infra apply project-3.tfplan
+terraform -chdir=infra output
 ```
 
 Review the plan before applying it. Apply creates billable AWS resources:
@@ -91,13 +91,13 @@ In the same workstation Bash session, record the outputs:
 
 ```bash
 ADMIN_KEY="$HOME/.ssh/project-3-admin"
-CONTROLLER_IP=$(terraform -chdir=projects/project-3/infra output -raw controller_public_ip)
-AGENT_IP=$(terraform -chdir=projects/project-3/infra output -raw agent_public_ip)
-AGENT_PRIVATE_IP=$(terraform -chdir=projects/project-3/infra output -raw agent_private_ip)
-MASTER_IP=$(terraform -chdir=projects/project-3/infra output -raw master_public_ip)
-MASTER_PRIVATE_IP=$(terraform -chdir=projects/project-3/infra output -raw master_private_ip)
-WORKER1_IP=$(terraform -chdir=projects/project-3/infra output -raw worker1_public_ip)
-WORKER2_IP=$(terraform -chdir=projects/project-3/infra output -raw worker2_public_ip)
+CONTROLLER_IP=$(terraform -chdir=infra output -raw controller_public_ip)
+AGENT_IP=$(terraform -chdir=infra output -raw agent_public_ip)
+AGENT_PRIVATE_IP=$(terraform -chdir=infra output -raw agent_private_ip)
+MASTER_IP=$(terraform -chdir=infra output -raw master_public_ip)
+MASTER_PRIVATE_IP=$(terraform -chdir=infra output -raw master_private_ip)
+WORKER1_IP=$(terraform -chdir=infra output -raw worker1_public_ip)
+WORKER2_IP=$(terraform -chdir=infra output -raw worker2_public_ip)
 ```
 
 For existing instances not managed by this Terraform state, set the same variables
@@ -124,7 +124,7 @@ Jenkins connection settings when that happens.
 From the workstation:
 
 ```bash
-scp -i "$ADMIN_KEY" projects/project-3/scripts/controller-setup.sh ubuntu@"$CONTROLLER_IP":~/
+scp -i "$ADMIN_KEY" scripts/controller-setup.sh ubuntu@"$CONTROLLER_IP":~/
 ssh -i "$ADMIN_KEY" ubuntu@"$CONTROLLER_IP" 'sudo bash ~/controller-setup.sh'
 ```
 
@@ -159,7 +159,7 @@ Copy `controller-to-agent.pub`'s complete value into the variable below. This
 variable is a public key, not a private key or a Docker token.
 
 ```bash
-scp -i "$ADMIN_KEY" projects/project-3/scripts/agent-setup.sh ubuntu@"$AGENT_IP":~/
+scp -i "$ADMIN_KEY" scripts/agent-setup.sh ubuntu@"$AGENT_IP":~/
 ssh -i "$ADMIN_KEY" ubuntu@"$AGENT_IP"
 sudo AGENT_SSH_PUBLIC_KEY='ssh-ed25519 AAAA... project-3-jenkins-to-agent' bash ~/agent-setup.sh
 exit
@@ -216,7 +216,7 @@ Copy the common node script from your workstation:
 
 ```bash
 for NODE_IP in "$MASTER_IP" "$WORKER1_IP" "$WORKER2_IP"; do
-  scp -i "$ADMIN_KEY" projects/project-3/scripts/cluster-node-setup.sh ubuntu@"$NODE_IP":~/
+  scp -i "$ADMIN_KEY" scripts/cluster-node-setup.sh ubuntu@"$NODE_IP":~/
 done
 ```
 
@@ -254,7 +254,7 @@ scripts are fresh-node installers, not cluster upgrade scripts.
 From the workstation:
 
 ```bash
-scp -i "$ADMIN_KEY" projects/project-3/scripts/control-plane-setup.sh ubuntu@"$MASTER_IP":~/
+scp -i "$ADMIN_KEY" scripts/control-plane-setup.sh ubuntu@"$MASTER_IP":~/
 ssh -i "$ADMIN_KEY" ubuntu@"$MASTER_IP" \
   "sudo CONTROL_PLANE_IP='$MASTER_PRIVATE_IP' FLANNEL_VERSION=v0.28.11 bash ~/control-plane-setup.sh"
 ```
@@ -301,7 +301,7 @@ Copy `controller-to-kmaster.pub`'s complete public key from the Jenkins controll
 Then run:
 
 ```bash
-scp -i "$ADMIN_KEY" projects/project-3/scripts/deploy-user-setup.sh ubuntu@"$MASTER_IP":~/
+scp -i "$ADMIN_KEY" scripts/deploy-user-setup.sh ubuntu@"$MASTER_IP":~/
 ssh -i "$ADMIN_KEY" ubuntu@"$MASTER_IP"
 sudo DEPLOY_SSH_PUBLIC_KEY='ssh-ed25519 AAAA... project-3-jenkins-to-kmaster' bash ~/deploy-user-setup.sh
 exit
@@ -357,11 +357,14 @@ Create a **Pipeline** job with **Pipeline script from SCM**:
 | Field | Value |
 | --- | --- |
 | SCM | Git |
-| Repository URL | `https://github.com/d-invisible/jenkins.git` |
+| Repository URL | `https://github.com/d-invisible/java-springboot-gradle-jenkins-proj-3.git` |
 | Branch | `*/main` |
-| Script Path | `projects/project-3/code/Jenkinsfile` |
+| Script Path | `code/Jenkinsfile` |
 
-The job definition comes from this repository. Its explicit checkout builds
+For a job loading the definition from the parent `d-invisible/jenkins` repository
+instead, use Script Path `projects/project-3/code/Jenkinsfile`.
+
+The job definition comes from the selected repository. Its explicit checkout builds
 `https://github.com/d-invisible/java-springboot-gradle-app` on `main`, including
 that app repository's Dockerfile and `kubedeploy.yml` template. The local `code/`
 folder is a complete app snapshot; modifying that snapshot alone does not change
@@ -459,8 +462,8 @@ After collecting the screenshot and finishing the exercise, run from the same
 workstation with the same state, AWS identity and tfvars:
 
 ```bash
-terraform -chdir=projects/project-3/infra plan -destroy
-terraform -chdir=projects/project-3/infra destroy
+terraform -chdir=infra plan -destroy
+terraform -chdir=infra destroy
 ```
 
 Review Terraform's proposed deletions and confirm only when ready. This removes
