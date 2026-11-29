@@ -1,7 +1,3 @@
-data "aws_availability_zones" "available" {
-  state = "available"
-}
-
 data "aws_ami" "ubuntu" {
   most_recent = true
   owners      = ["099720109477"]
@@ -27,11 +23,15 @@ resource "aws_vpc" "project" {
 }
 
 resource "aws_subnet" "public" {
+  for_each = {
+    ci      = { cidr = var.ci_subnet_cidr, az = var.ci_availability_zone }
+    cluster = { cidr = var.cluster_subnet_cidr, az = var.cluster_availability_zone }
+  }
   vpc_id                  = aws_vpc.project.id
-  cidr_block              = var.subnet_cidr
-  availability_zone       = data.aws_availability_zones.available.names[0]
+  cidr_block              = each.value.cidr
+  availability_zone       = each.value.az
   map_public_ip_on_launch = true
-  tags                    = { Name = "project-3-public-subnet" }
+  tags                    = { Name = "project-3-${each.key}-public-subnet" }
 }
 
 resource "aws_internet_gateway" "project" {
@@ -49,7 +49,8 @@ resource "aws_route_table" "public" {
 }
 
 resource "aws_route_table_association" "public" {
-  subnet_id      = aws_subnet.public.id
+  for_each       = aws_subnet.public
+  subnet_id      = each.value.id
   route_table_id = aws_route_table.public.id
 }
 
@@ -128,11 +129,11 @@ resource "aws_vpc_security_group_ingress_rule" "nodeport" {
 
 locals {
   hosts = {
-    jenkins-controller = { type = "t3.small", group = "controller" }
-    jenkins-agent      = { type = "t3.medium", group = "agent" }
-    kmaster-node       = { type = "t3.medium", group = "cluster" }
-    worker-node1       = { type = "t3.medium", group = "cluster" }
-    worker-node2       = { type = "t3.medium", group = "cluster" }
+    jenkins-controller = { type = "t3.micro", group = "controller", subnet = "ci", name = "jenkins-controller" }
+    jenkins-agent      = { type = "t3.micro", group = "agent", subnet = "ci", name = "docker-agent" }
+    kmaster-node       = { type = "t3.small", group = "cluster", subnet = "cluster", name = "kube-master" }
+    worker-node1       = { type = "t3.small", group = "cluster", subnet = "cluster", name = "kube-wn-1" }
+    worker-node2       = { type = "t3.small", group = "cluster", subnet = "cluster", name = "kube-wn-2" }
   }
 }
 
@@ -141,7 +142,8 @@ resource "aws_instance" "host" {
   ami                         = data.aws_ami.ubuntu.id
   instance_type               = each.value.type
   key_name                    = aws_key_pair.admin.key_name
-  subnet_id                   = aws_subnet.public.id
+  subnet_id                   = aws_subnet.public[each.value.subnet].id
+  availability_zone           = aws_subnet.public[each.value.subnet].availability_zone
   associate_public_ip_address = true
   vpc_security_group_ids      = [aws_security_group.host[each.value.group].id]
   metadata_options {
@@ -153,6 +155,6 @@ resource "aws_instance" "host" {
     encrypted             = true
     delete_on_termination = true
   }
-  tags       = { Name = "project-3-${each.key}" }
+  tags       = { Name = each.value.name }
   depends_on = [aws_route_table_association.public]
 }

@@ -31,6 +31,12 @@ notes remain unchanged. They informed the one-control-plane/two-worker layout an
 `devopsadmin` username. Project 3 supplies its own commands, networking, fresh join
 tokens and SSH setup rather than depending on those notes or their old examples.
 
+The supplied EC2 screenshot refines that layout: two Jenkins `t3.micro` hosts in
+`ap-southeast-2b`, and three Kubernetes `t3.small` hosts in `ap-southeast-2a`.
+The Terraform template and diagram match this placement. The screenshot does not
+show the existing VPC/subnets or OS/runtime versions; those remain explicit setup
+choices rather than verified properties of the pictured hosts.
+
 ## Official references
 
 - [Kubernetes supported releases](https://kubernetes.io/releases/)

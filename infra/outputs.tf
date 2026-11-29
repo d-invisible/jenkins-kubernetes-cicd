@@ -3,6 +3,9 @@ output "hosts" {
     public_ip  = host.public_ip
     private_ip = host.private_ip
     id         = host.id
+    name       = host.tags["Name"]
+    type       = host.instance_type
+    zone       = host.availability_zone
   } }
 }
 

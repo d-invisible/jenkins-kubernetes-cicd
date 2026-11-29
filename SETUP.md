@@ -2,8 +2,15 @@
 
 This guide starts from an AWS account and an administration workstation. All
 infrastructure definitions and installation scripts are included in this project.
-The example is a five-VM, single-AZ learning environment; it does not provide a
-highly available control plane or production ingress/TLS.
+The five-VM layout matches the supplied screenshot: Jenkins controller and Docker
+agent in `ap-southeast-2b`, and the Kubernetes control plane and both workers in
+`ap-southeast-2a`. It does not provide a highly available control plane or production
+ingress/TLS. See [the EC2 inventory screenshot](screenshots/aws-instances.png).
+
+For the existing five instances, keep their current administration SSH key and
+skip the new-key and Terraform provisioning commands below. Set the IP variables
+in step 2 to their actual addresses, then continue with the installation steps as
+needed. Terraform creates a new environment; it does not adopt those instances.
 
 ## 1. Workstation prerequisites and configuration
 
@@ -25,7 +32,9 @@ cp projects/project-3/infra/terraform.tfvars.example projects/project-3/infra/te
 
 Edit `infra/terraform.tfvars`: replace the example `admin_cidr` with your public
 IPv4 address followed by `/32`. Set `ssh_public_key_path` to the `.pub` file just
-created. The default AWS region is `ap-southeast-2`. If using a named profile,
+created. The default AWS region is `ap-southeast-2`, with CI AZ `ap-southeast-2b`
+and cluster AZ `ap-southeast-2a`. Change both AZ inputs if changing the region.
+If using a named profile,
 export `AWS_PROFILE=YOUR_PROFILE` before Terraform commands. Keep the private key,
 Terraform state, tfvars and AWS credentials out of Git; project ignore rules cover
 the generated infrastructure files. Preserve the state locally until cleanup.
@@ -43,20 +52,29 @@ terraform -chdir=projects/project-3/infra output
 
 Review the plan before applying it. Apply creates billable AWS resources:
 
-| Host | Instance | Software and role |
-| --- | --- | --- |
-| `project-3-jenkins-controller` | `t3.small` | Jenkins LTS, Java 21; schedules pipelines and stores credentials |
-| `project-3-jenkins-agent` | `t3.medium` | Java 21, Gradle wrapper, Git, Docker; builds and pushes images |
-| `project-3-kmaster-node` | `t3.medium` | containerd, kubeadm, kubelet, kubectl; single control plane |
-| `project-3-worker-node1` | `t3.medium` | containerd, kubelet; application Pods |
-| `project-3-worker-node2` | `t3.medium` | containerd, kubelet; application Pods |
+| Host Name tag | Instance | AZ | Software and role |
+| --- | --- | --- | --- |
+| `jenkins-controller` | `t3.micro` | `ap-southeast-2b` | Jenkins LTS, Java 21; schedules pipelines and stores credentials |
+| `docker-agent` | `t3.micro` | `ap-southeast-2b` | Java 21, Gradle wrapper, Git, Docker; builds and pushes images |
+| `kube-master` | `t3.small` | `ap-southeast-2a` | containerd, kubeadm, kubelet, kubectl; single control plane |
+| `kube-wn-1` | `t3.small` | `ap-southeast-2a` | containerd, kubelet; application Pods |
+| `kube-wn-2` | `t3.small` | `ap-southeast-2a` | containerd, kubelet; application Pods |
 
 All hosts use Canonical Ubuntu 24.04 amd64, encrypted 30-GiB gp3 root volumes and
-IMDSv2. Terraform creates a dedicated `10.30.0.0/16` VPC, a `10.30.1.0/24` public
-subnet in one available AZ, an internet gateway, a default internet route, the
+IMDSv2 when created by this template. These OS/storage/network details are not
+visible in the screenshot. Terraform creates a dedicated `10.30.0.0/16` VPC, a
+`10.30.1.0/24` public CI subnet in `ap-southeast-2b`, and a `10.30.2.0/24` public
+cluster subnet in `ap-southeast-2a`, an internet gateway, a shared internet route, the
 administration key pair and three security groups. Public IPs make workstation
 SSH setup possible without a bastion; internal Jenkins/cluster traffic uses
 private IPs. No NAT gateway, EKS service or load balancer is created.
+
+The sizes match the observed learning setup. If the `t3.micro` build agent runs
+out of memory during Gradle/Docker builds, increase its instance size before
+retrying; this template does not add swap or bypass kubeadm resource checks.
+EC2 Name tags match the screenshot where readable; the controller's full Name
+tag is truncated there. OS hostnames remain `kmaster-node`, `worker-node1` and
+`worker-node2` because those are the names used by the node installation scripts.
 
 | Security group | Inbound rules |
 | --- | --- |
@@ -80,6 +98,20 @@ MASTER_IP=$(terraform -chdir=projects/project-3/infra output -raw master_public_
 MASTER_PRIVATE_IP=$(terraform -chdir=projects/project-3/infra output -raw master_private_ip)
 WORKER1_IP=$(terraform -chdir=projects/project-3/infra output -raw worker1_public_ip)
 WORKER2_IP=$(terraform -chdir=projects/project-3/infra output -raw worker2_public_ip)
+```
+
+For existing instances not managed by this Terraform state, set the same variables
+manually instead, using the EC2 details page for public and private IPs:
+
+```bash
+ADMIN_KEY="$HOME/.ssh/YOUR_EXISTING_EC2_PRIVATE_KEY"
+CONTROLLER_IP='CONTROLLER_PUBLIC_IP'
+AGENT_IP='DOCKER_AGENT_PUBLIC_IP'
+AGENT_PRIVATE_IP='DOCKER_AGENT_PRIVATE_IP'
+MASTER_IP='KUBE_MASTER_PUBLIC_IP'
+MASTER_PRIVATE_IP='KUBE_MASTER_PRIVATE_IP'
+WORKER1_IP='KUBE_WN_1_PUBLIC_IP'
+WORKER2_IP='KUBE_WN_2_PUBLIC_IP'
 ```
 
 Wait for EC2 status checks and SSH to become available. Verify each host's SSH
@@ -416,9 +448,10 @@ kubectl rollout undo deployment/dini-64-deploy
 kubectl rollout status deployment/dini-64-deploy --timeout=180s
 ```
 
-Keep old SHA-tagged images available for rollback. Add the future Jenkins
-screenshot at `screenshots/jenkins-stages.png`; the screenshot folder includes the
-Markdown snippet for embedding it in the overview.
+Keep old SHA-tagged images available for rollback. The supplied Jenkins screenshot
+is included at `screenshots/jenkins-stages.png` and embedded in the overview. It
+shows `docker-gradle-kube-2` build `#1` with all six stages green. Replace it with
+a newer run screenshot when refreshing the project evidence.
 
 ## 12. Remove the AWS resources
 
@@ -431,7 +464,7 @@ terraform -chdir=projects/project-3/infra destroy
 ```
 
 Review Terraform's proposed deletions and confirm only when ready. This removes
-the five instances, their root volumes, the dedicated network and AWS key-pair
+the five instances, their root volumes, the two subnets, dedicated network and AWS key-pair
 registration. Docker Hub images and local SSH key files remain and can be managed
 separately. Keep Terraform state until the destroy completes. AWS charges continue
 while resources remain allocated.
@@ -447,5 +480,5 @@ Runtime selection follows the [containerd compatibility matrix](https://github.c
 The earlier local Kubernetes notes supplied the intended three-node layout;
 all commands needed for this project are now here and in its included scripts.
 
-Edit `architecture.drawio` in draw.io. The exported PNG in the overview is a
-preview; all nodes, labels, boundaries and connectors remain editable in the source.
+Edit `architecture.drawio` in draw.io. The overview uses the exported vector SVG;
+all nodes, labels, boundaries and connectors remain editable in the source.

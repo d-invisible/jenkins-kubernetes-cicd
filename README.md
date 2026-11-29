@@ -4,16 +4,17 @@ A self-contained Spring Boot delivery project: provision five Ubuntu EC2 hosts,
 install Jenkins and its build agent, create a kubeadm cluster with two workers,
 then build, publish and roll out a Git-SHA-tagged Docker image.
 
-![Project 3 architecture](architecture.png)
+![Project 3 architecture](architecture.svg)
 
 [Edit the architecture in draw.io](architecture.drawio). The diagram uses official
-AWS and Kubernetes icons and shows this project's actual single-AZ learning setup.
+AWS and Kubernetes icons. Jenkins runs in `ap-southeast-2b`; Kubernetes runs in
+`ap-southeast-2a`, matching the supplied EC2 screenshot. The SVG stays sharp when zoomed.
 
 ## What this project creates
 
 | Layer | Included implementation |
 | --- | --- |
-| AWS | Dedicated VPC, public subnet, internet gateway, routes, three security groups, SSH key-pair registration and five EC2 hosts |
+| AWS | Dedicated VPC, two public subnets in separate AZs, internet gateway, routes, three security groups, SSH key-pair registration and five EC2 hosts |
 | Jenkins controller | Java 21, Jenkins LTS, agent and deployment SSH keys, UI/plugin setup |
 | Jenkins agent | Java 21, Git, Docker, isolated build workspace and Jenkins SSH agent configuration |
 | Kubernetes | containerd, exact-version Kubernetes packages, one control plane, Flannel, two workers and deployment SSH user |
@@ -24,6 +25,23 @@ Everything needed to set up the environment is contained here. Start with
 [SETUP.md](SETUP.md), which provides the full sequence from workstation preparation
 to resource removal. Terraform is supplied as configuration only; no AWS resources
 are created by adding these files to the repository.
+
+## Observed EC2 setup
+
+![Project 3 EC2 instances](screenshots/aws-instances.png)
+
+| Role / visible name | Instance type | Availability Zone |
+| --- | --- | --- |
+| Jenkins controller (name truncated in screenshot) | `t3.micro` | `ap-southeast-2b` |
+| `docker-agent` | `t3.micro` | `ap-southeast-2b` |
+| `kube-master` | `t3.small` | `ap-southeast-2a` |
+| `kube-wn-1` | `t3.small` | `ap-southeast-2a` |
+| `kube-wn-2` | `t3.small` | `ap-southeast-2a` |
+
+The screenshot shows all five running with EC2 status checks passing. Terraform
+reproduces these sizes and AZs for a new environment; it does not import the
+existing instances. Ubuntu version, VPC/subnet CIDRs, disk configuration and
+security groups are template choices, not facts established by the screenshot.
 
 ## Pipeline
 
@@ -52,7 +70,9 @@ available under `code/jenkins/Jenkinsfile.vm` alongside the Kubernetes variant.
 | [code/Jenkinsfile](code/Jenkinsfile) | Kubernetes delivery pipeline |
 | [code/kubedeploy.yml](code/kubedeploy.yml) | Three-replica Deployment and NodePort 31028 Service template |
 | [architecture.drawio](architecture.drawio) | Editable architecture source |
-| [architecture.png](architecture.png) | Exported architecture preview |
+| [architecture.svg](architecture.svg) | Scalable vector architecture used by this overview |
+| [architecture.png](architecture.png) | Raster fallback export |
+| [screenshots/aws-instances.png](screenshots/aws-instances.png) | Supplied EC2 instance inventory |
 | [architecture.md](architecture.md) | Diagram editing, icon sources and review notes |
 | [references/kubernetes-setup.md](references/kubernetes-setup.md) | Version policy, original reference provenance and official sources |
 | [screenshots/README.md](screenshots/README.md) | Instructions for adding the future Jenkins screenshot |
@@ -63,10 +83,18 @@ Endpoints: `/`, `/api/hello?name=Asha`, `/actuator/health`. The packaged JAR is
 `project-1.jar`; that is the application artifact name. The initial snapshot is
 application commit `5c7433c`; live Jenkins runs fetch the current application main.
 
-Local app tests and JAR packaging were verified. AWS provisioning and a live
-Jenkins/Kubernetes run have not been executed as part of creating these files.
-Add your Jenkins screenshot as `screenshots/jenkins-stages.png` after the live run.
+Local app tests and JAR packaging were verified. Terraform validation and mocked
+plan checks cover the documented instance sizes and AZs; creating these files
+did not provision or change AWS resources.
 
-This baseline uses one availability zone, a single control plane, public host IPs
+![Project 3 Jenkins stages](screenshots/jenkins-stages.png)
+
+The supplied Jenkins screenshot shows job `docker-gradle-kube-2`, build `#1`,
+with all six stages green, including Deploy to Kubernetes. Its Prepare deployment
+stage logs the SHA-tagged image `dini64/my-app:5c7433c…`. This is evidence from the
+provided run; the cluster and HTTP endpoint were not independently queried here.
+
+This baseline separates Jenkins and Kubernetes across two AZs, with the single
+control plane and both workers together in `ap-southeast-2a`. It uses public host IPs
 with restricted inbound access, and an administrator kubeconfig for a dedicated
 learning cluster. It is not a production HA or public web-ingress design.

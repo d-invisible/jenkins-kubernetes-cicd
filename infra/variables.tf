@@ -24,7 +24,24 @@ variable "vpc_cidr" {
   default     = "10.30.0.0/16"
 }
 
-variable "subnet_cidr" {
+variable "ci_subnet_cidr" {
   type    = string
   default = "10.30.1.0/24"
+}
+
+variable "cluster_subnet_cidr" {
+  type    = string
+  default = "10.30.2.0/24"
+}
+
+variable "ci_availability_zone" {
+  description = "Jenkins controller and Docker agent AZ, matching the supplied EC2 screenshot."
+  type        = string
+  default     = "ap-southeast-2b"
+}
+
+variable "cluster_availability_zone" {
+  description = "Kubernetes control plane and both workers AZ, matching the supplied EC2 screenshot."
+  type        = string
+  default     = "ap-southeast-2a"
 }

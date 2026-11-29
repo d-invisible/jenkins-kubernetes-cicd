@@ -1,3 +1,5 @@
 region              = "ap-southeast-2"
 admin_cidr          = "203.0.113.10/32" # Replace with your actual public IPv4 address.
 ssh_public_key_path = "~/.ssh/project-3-admin.pub"
+ci_availability_zone      = "ap-southeast-2b"
+cluster_availability_zone = "ap-southeast-2a"
