@@ -115,20 +115,20 @@ learning cluster. It is not a production HA or public web-ingress design.
 
 ## Repository and subtree sync
 
-Standalone repository: [java-springboot-gradle-jenkins-proj-3](https://github.com/d-invisible/java-springboot-gradle-jenkins-proj-3).
+Standalone repository: [jenkins-kubernetes-cicd](https://github.com/d-invisible/jenkins-kubernetes-cicd).
 The same project lives at `projects/project-3` in the parent
 [jenkins repository](https://github.com/d-invisible/jenkins).
 
 From the parent repository root, pull standalone updates with:
 
 ```bash
-git subtree pull --prefix=projects/project-3 java-springboot-gradle-jenkins-proj-3 main
+git subtree pull --prefix=projects/project-3 jenkins-kubernetes-cicd main
 ```
 
 After committing project changes in the parent, publish the subtree with:
 
 ```bash
-git subtree push --prefix=projects/project-3 java-springboot-gradle-jenkins-proj-3 main
+git subtree push --prefix=projects/project-3 jenkins-kubernetes-cicd main
 git push origin main
 ```
 
@@ -136,5 +136,5 @@ The named subtree remote is configured in the parent checkout used to create the
 repository. In a fresh parent clone, add it once before these commands:
 
 ```bash
-git remote add java-springboot-gradle-jenkins-proj-3 https://github.com/d-invisible/java-springboot-gradle-jenkins-proj-3.git
+git remote add jenkins-kubernetes-cicd https://github.com/d-invisible/jenkins-kubernetes-cicd.git
 ```

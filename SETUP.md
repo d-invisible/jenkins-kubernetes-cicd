@@ -357,7 +357,7 @@ Create a **Pipeline** job with **Pipeline script from SCM**:
 | Field | Value |
 | --- | --- |
 | SCM | Git |
-| Repository URL | `https://github.com/d-invisible/java-springboot-gradle-jenkins-proj-3.git` |
+| Repository URL | `https://github.com/d-invisible/jenkins-kubernetes-cicd.git` |
 | Branch | `*/main` |
 | Script Path | `code/Jenkinsfile` |
 
