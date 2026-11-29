@@ -1,0 +1,37 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dini-64-deploy
+  labels:
+    app: dini-64-deploy-lbl
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: dini-64-app
+  template:
+    metadata:
+      labels:
+        app: dini-64-app
+    spec:
+      containers:
+      - name: dini-64-container
+        image: IMAGE_REFERENCE
+        ports:
+        - containerPort: 8080
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: dini-64-np-service
+  labels:
+    app: dini-64-app
+spec:
+  selector:
+    app:  dini-64-app
+
+  type: NodePort
+  ports:
+  - nodePort: 31028
+    port: 8080
+    targetPort: 8080

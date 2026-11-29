@@ -1,0 +1,11 @@
+.gradle/
+.gradle-user-home/
+build/
+bin/
+out/
+.idea/
+.vscode/
+*.iml
+*.log
+kubedeploy.rendered.yml
+
